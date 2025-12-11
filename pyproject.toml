@@ -5,7 +5,7 @@ description = "Desktop application with pywebview and SvelteKit"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "pywebview>=5.0",
+    "pywebview>=6.1",
 ]
 
 [project.scripts]

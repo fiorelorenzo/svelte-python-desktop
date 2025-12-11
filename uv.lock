@@ -421,7 +421,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pywebview", specifier = ">=5.0" }]
+requires-dist = [{ name = "pywebview", specifier = ">=6.1" }]
 
 [package.metadata.requires-dev]
 dev = [
