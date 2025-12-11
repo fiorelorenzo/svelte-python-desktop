@@ -225,30 +225,398 @@ uv run pre-commit install
 
 ## Packaging for Distribution
 
-To distribute your app as a standalone executable, use [PyInstaller](https://pyinstaller.org/) or [py2app](https://py2app.readthedocs.io/):
+Create standalone executables that users can run without installing Python or Node.js.
 
-### PyInstaller (Cross-platform)
+### Prerequisites
+
+First, build the frontend:
 
 ```bash
-uv add --dev pyinstaller
-
-# Build the frontend first
 cd frontend && npm run build && cd ..
+```
 
-# Create executable
-uv run pyinstaller --name "MyApp" \
+### PyInstaller (All Platforms)
+
+PyInstaller creates a single executable or folder containing your app and all dependencies.
+
+```bash
+# Install PyInstaller
+uv add --dev pyinstaller
+```
+
+#### macOS (.app bundle)
+
+```bash
+uv run pyinstaller \
+    --name "Svelte Python Desktop" \
     --windowed \
+    --onedir \
+    --add-data "frontend/build:frontend/build" \
+    --icon "assets/icon.icns" \
+    --osx-bundle-identifier "com.yourcompany.svelte-python-desktop" \
+    backend/main.py
+```
+
+The `.app` bundle will be in `dist/Svelte Python Desktop.app`.
+
+#### Windows (.exe)
+
+```bash
+uv run pyinstaller ^
+    --name "Svelte Python Desktop" ^
+    --windowed ^
+    --onefile ^
+    --add-data "frontend/build;frontend/build" ^
+    --icon "assets/icon.ico" ^
+    backend/main.py
+```
+
+> Note: On Windows, use `;` instead of `:` for `--add-data` separator.
+
+#### Linux (AppImage or binary)
+
+```bash
+uv run pyinstaller \
+    --name "svelte-python-desktop" \
+    --windowed \
+    --onefile \
     --add-data "frontend/build:frontend/build" \
     backend/main.py
 ```
 
-### py2app (macOS)
+For AppImage packaging, use [appimage-builder](https://appimage-builder.readthedocs.io/) with the PyInstaller output.
+
+### PyInstaller Spec File (Recommended)
+
+For reproducible builds, create a `build.spec` file:
+
+```python
+# build.spec
+from PyInstaller.utils.hooks import collect_data_files
+import sys
+
+block_cipher = None
+
+# Platform-specific settings
+if sys.platform == 'darwin':
+    icon = 'assets/icon.icns'
+    separator = ':'
+elif sys.platform == 'win32':
+    icon = 'assets/icon.ico'
+    separator = ';'
+else:
+    icon = None
+    separator = ':'
+
+a = Analysis(
+    ['backend/main.py'],
+    pathex=[],
+    binaries=[],
+    datas=[(f'frontend/build{separator}frontend/build')],
+    hiddenimports=['webview'],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='Svelte Python Desktop',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    console=False,
+    icon=icon,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='Svelte Python Desktop',
+)
+
+# macOS app bundle
+if sys.platform == 'darwin':
+    app = BUNDLE(
+        coll,
+        name='Svelte Python Desktop.app',
+        icon=icon,
+        bundle_identifier='com.yourcompany.svelte-python-desktop',
+        info_plist={
+            'CFBundleShortVersionString': '0.1.0',
+            'CFBundleVersion': '0.1.0',
+            'NSHighResolutionCapable': True,
+        },
+    )
+```
+
+Build using the spec file:
+
+```bash
+uv run pyinstaller build.spec
+```
+
+### py2app (macOS Native)
+
+py2app creates native macOS `.app` bundles with better system integration.
 
 ```bash
 uv add --dev py2app
+```
 
-# Create setup.py for py2app, then:
+Create `setup.py`:
+
+```python
+# setup.py
+from setuptools import setup
+
+APP = ['backend/main.py']
+DATA_FILES = [('frontend/build', ['frontend/build'])]
+OPTIONS = {
+    'argv_emulation': False,
+    'iconfile': 'assets/icon.icns',
+    'plist': {
+        'CFBundleName': 'Svelte Python Desktop',
+        'CFBundleDisplayName': 'Svelte Python Desktop',
+        'CFBundleIdentifier': 'com.yourcompany.svelte-python-desktop',
+        'CFBundleVersion': '0.1.0',
+        'CFBundleShortVersionString': '0.1.0',
+        'NSHighResolutionCapable': True,
+    },
+    'packages': ['backend', 'webview'],
+}
+
+setup(
+    name='Svelte Python Desktop',
+    app=APP,
+    data_files=DATA_FILES,
+    options={'py2app': OPTIONS},
+    setup_requires=['py2app'],
+)
+```
+
+Build the app:
+
+```bash
+# Development build (faster, for testing)
+uv run python setup.py py2app -A
+
+# Production build (standalone)
 uv run python setup.py py2app
+```
+
+### Creating App Icons
+
+You'll need icons in different formats for each platform:
+
+| Platform | Format | Sizes |
+| -------- | ------ | ----- |
+| macOS | `.icns` | 16, 32, 64, 128, 256, 512, 1024px |
+| Windows | `.ico` | 16, 32, 48, 256px |
+| Linux | `.png` | 256px or 512px |
+
+#### Generate icons from SVG
+
+```bash
+# Install imagemagick
+brew install imagemagick  # macOS
+sudo apt install imagemagick  # Linux
+
+# Create assets directory
+mkdir -p assets
+
+# Generate PNG from SVG
+convert -background none frontend/static/favicon.svg -resize 1024x1024 assets/icon.png
+
+# Generate ICO for Windows
+convert assets/icon.png -define icon:auto-resize=256,128,64,48,32,16 assets/icon.ico
+
+# Generate ICNS for macOS (requires iconutil on macOS)
+mkdir -p assets/icon.iconset
+for size in 16 32 64 128 256 512; do
+    convert assets/icon.png -resize ${size}x${size} assets/icon.iconset/icon_${size}x${size}.png
+    convert assets/icon.png -resize $((size*2))x$((size*2)) assets/icon.iconset/icon_${size}x${size}@2x.png
+done
+iconutil -c icns assets/icon.iconset -o assets/icon.icns
+rm -rf assets/icon.iconset
+```
+
+### Code Signing
+
+#### macOS
+
+Sign your app for distribution outside the Mac App Store:
+
+```bash
+# Sign the app
+codesign --force --deep --sign "Developer ID Application: Your Name (TEAM_ID)" \
+    "dist/Svelte Python Desktop.app"
+
+# Notarize with Apple
+xcrun notarytool submit "dist/Svelte Python Desktop.app" \
+    --apple-id "your@email.com" \
+    --team-id "TEAM_ID" \
+    --password "app-specific-password" \
+    --wait
+
+# Staple the notarization ticket
+xcrun stapler staple "dist/Svelte Python Desktop.app"
+```
+
+#### Windows
+
+Sign your executable with a code signing certificate:
+
+```bash
+signtool sign /f certificate.pfx /p password /tr http://timestamp.digicert.com /td sha256 /fd sha256 "dist\Svelte Python Desktop.exe"
+```
+
+### Creating Installers
+
+#### macOS DMG
+
+```bash
+# Install create-dmg
+brew install create-dmg
+
+# Create DMG
+create-dmg \
+    --volname "Svelte Python Desktop" \
+    --window-size 600 400 \
+    --icon-size 100 \
+    --icon "Svelte Python Desktop.app" 150 200 \
+    --app-drop-link 450 200 \
+    "dist/Svelte Python Desktop.dmg" \
+    "dist/Svelte Python Desktop.app"
+```
+
+#### Windows Installer (NSIS)
+
+Install [NSIS](https://nsis.sourceforge.io/) and create an installer script:
+
+```nsis
+; installer.nsi
+!include "MUI2.nsh"
+
+Name "Svelte Python Desktop"
+OutFile "dist\SveltePythonDesktop-Setup.exe"
+InstallDir "$PROGRAMFILES\Svelte Python Desktop"
+
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Install"
+    SetOutPath "$INSTDIR"
+    File /r "dist\Svelte Python Desktop\*.*"
+    CreateShortcut "$DESKTOP\Svelte Python Desktop.lnk" "$INSTDIR\Svelte Python Desktop.exe"
+    CreateDirectory "$SMPROGRAMS\Svelte Python Desktop"
+    CreateShortcut "$SMPROGRAMS\Svelte Python Desktop\Svelte Python Desktop.lnk" "$INSTDIR\Svelte Python Desktop.exe"
+SectionEnd
+
+Section "Uninstall"
+    RMDir /r "$INSTDIR"
+    Delete "$DESKTOP\Svelte Python Desktop.lnk"
+    RMDir /r "$SMPROGRAMS\Svelte Python Desktop"
+SectionEnd
+```
+
+Build the installer:
+
+```bash
+makensis installer.nsi
+```
+
+#### Linux DEB/RPM
+
+Use [fpm](https://fpm.readthedocs.io/) to create packages:
+
+```bash
+# Install fpm
+gem install fpm
+
+# Create DEB package
+fpm -s dir -t deb \
+    -n svelte-python-desktop \
+    -v 0.1.0 \
+    --description "Desktop app with Svelte and Python" \
+    --license MIT \
+    dist/svelte-python-desktop=/usr/local/bin/
+
+# Create RPM package
+fpm -s dir -t rpm \
+    -n svelte-python-desktop \
+    -v 0.1.0 \
+    dist/svelte-python-desktop=/usr/local/bin/
+```
+
+### CI/CD with GitHub Actions
+
+Automate builds for all platforms:
+
+```yaml
+# .github/workflows/build.yml
+name: Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: |
+          uv sync
+          cd frontend && npm ci && npm run build && cd ..
+
+      - name: Build executable
+        run: |
+          uv add --dev pyinstaller
+          uv run pyinstaller build.spec
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}
+          path: dist/
 ```
 
 ## Troubleshooting
